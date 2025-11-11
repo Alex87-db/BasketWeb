@@ -7,7 +7,9 @@ C:\BasketWeb\backend-dotnet\bin\Debug\net8.0\backend-dotnet.dll
 C:\BasketWeb\backend-dotnet\bin\Debug\net8.0\backend-dotnet.pdb
 C:\BasketWeb\backend-dotnet\bin\Debug\net8.0\Azure.Core.dll
 C:\BasketWeb\backend-dotnet\bin\Debug\net8.0\Azure.Identity.dll
+C:\BasketWeb\backend-dotnet\bin\Debug\net8.0\BCrypt.Net-Next.dll
 C:\BasketWeb\backend-dotnet\bin\Debug\net8.0\Humanizer.dll
+C:\BasketWeb\backend-dotnet\bin\Debug\net8.0\Microsoft.AspNetCore.Authentication.JwtBearer.dll
 C:\BasketWeb\backend-dotnet\bin\Debug\net8.0\Microsoft.Bcl.AsyncInterfaces.dll
 C:\BasketWeb\backend-dotnet\bin\Debug\net8.0\Microsoft.CodeAnalysis.dll
 C:\BasketWeb\backend-dotnet\bin\Debug\net8.0\Microsoft.CodeAnalysis.CSharp.dll
@@ -134,5 +136,3 @@ C:\BasketWeb\backend-dotnet\obj\Debug\net8.0\refint\backend-dotnet.dll
 C:\BasketWeb\backend-dotnet\obj\Debug\net8.0\backend-dotnet.pdb
 C:\BasketWeb\backend-dotnet\obj\Debug\net8.0\backend-dotnet.genruntimeconfig.cache
 C:\BasketWeb\backend-dotnet\obj\Debug\net8.0\ref\backend-dotnet.dll
-C:\BasketWeb\backend-dotnet\bin\Debug\net8.0\BCrypt.Net-Next.dll
-C:\BasketWeb\backend-dotnet\bin\Debug\net8.0\Microsoft.AspNetCore.Authentication.JwtBearer.dll

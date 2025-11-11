@@ -5,111 +5,62 @@ namespace Backend.Data
 {
     public class AppDbContext : DbContext
     {
-        public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
+        public AppDbContext(DbContextOptions<AppDbContext> options)
+            : base(options)
+        {
+        }
 
         public DbSet<User> Users => Set<User>();
         public DbSet<Team> Teams => Set<Team>();
+        public DbSet<Player> Players => Set<Player>();
         public DbSet<Game> Games => Set<Game>();
-        public DbSet<Foul> Fouls => Set<Foul>();
         public DbSet<GameEvent> GameEvents => Set<GameEvent>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
-            // USERS
-            modelBuilder.Entity<User>(e =>
+            base.OnModelCreating(modelBuilder);
+
+            // TEAM
+            modelBuilder.Entity<Team>(entity =>
             {
-                e.HasKey(x => x.Id);
-                e.Property(x => x.Username).IsRequired().HasMaxLength(100);
-                e.Property(x => x.PasswordHash).IsRequired().HasMaxLength(200);
-                e.Property(x => x.Role).HasMaxLength(30);
+                entity.HasKey(t => t.Id);
+                entity.Property(t => t.Name)
+                      .IsRequired()
+                      .HasMaxLength(100);
             });
 
-            // TEAMS
-            modelBuilder.Entity<Team>(e =>
+            // PLAYER
+            modelBuilder.Entity<Player>(entity =>
             {
-                e.HasKey(x => x.Id);
-                e.Property(x => x.Name).IsRequired().HasMaxLength(120);
-                e.Property(x => x.City).HasMaxLength(60);
+                entity.HasKey(p => p.Id);
+
+                entity.Property(p => p.FullName)
+                      .IsRequired()
+                      .HasMaxLength(150);
+
+                entity.HasOne(p => p.Team)
+                      .WithMany(t => t.Players)
+                      .HasForeignKey(p => p.TeamId)
+                      .OnDelete(DeleteBehavior.Cascade);
             });
 
-            // GAMES
-            modelBuilder.Entity<Game>(e =>
+            // GAME
+            modelBuilder.Entity<Game>(entity =>
             {
-                e.HasKey(x => x.Id);
-
-                e.Property(x => x.HomeTeamId).IsRequired();
-                e.Property(x => x.AwayTeamId).IsRequired();
-
-                e.Property(x => x.Quarter).IsRequired();
-                e.Property(x => x.QuarterSeconds).IsRequired();
-
-                e.Property(x => x.IsRunning).IsRequired();
-                e.Property(x => x.HomeScore).IsRequired();
-                e.Property(x => x.AwayScore).IsRequired();
-                e.Property(x => x.Finished).IsRequired();
-
-                // Relación con Fouls
-                e.HasMany(x => x.Fouls)
-                    .WithOne()
-                    .HasForeignKey(f => f.GameId)
-                    .OnDelete(DeleteBehavior.Cascade);
-
-                // Relación con GameEvents
-                e.HasMany(x => x.Events)
-                    .WithOne()
-                    .HasForeignKey(ev => ev.GameId)
-                    .OnDelete(DeleteBehavior.Cascade);
+                entity.HasKey(g => g.Id);
             });
 
-            // FOULS
-            modelBuilder.Entity<Foul>(e =>
+            // GAMEEVENT
+            modelBuilder.Entity<GameEvent>(entity =>
             {
-                e.HasKey(x => x.Id);
-
-                e.Property(x => x.GameId).IsRequired();
-                e.Property(x => x.Team)
-                    .IsRequired()
-                    .HasMaxLength(10); // "home" | "away"
-
-                e.Property(x => x.PlayerId)
-                    .IsRequired(false);
-
-                e.Property(x => x.CreatedAt)
-                    .HasDefaultValueSql("GETUTCDATE()");
+                entity.HasKey(e => e.Id);
             });
 
-            // GAME EVENTS
-            modelBuilder.Entity<GameEvent>(e =>
+            // USER
+            modelBuilder.Entity<User>(entity =>
             {
-                e.HasKey(x => x.Id);
-
-                e.Property(x => x.GameId).IsRequired();
-                e.Property(x => x.Quarter).IsRequired();
-
-                e.Property(x => x.EventType)
-                    .HasConversion<string>()
-                    .HasMaxLength(40)
-                    .IsRequired();
-
-                e.Property(x => x.Team)
-                    .HasMaxLength(10)
-                    .IsRequired(false);
-
-                e.Property(x => x.PlayerId)
-                    .IsRequired(false);
-
-                e.Property(x => x.DeltaHome)
-                    .IsRequired(false);
-
-                e.Property(x => x.DeltaAway)
-                    .IsRequired(false);
-
-                e.Property(x => x.Notes)
-                    .HasMaxLength(500)
-                    .IsRequired(false);
-
-                e.Property(x => x.CreatedAt)
-                    .HasDefaultValueSql("GETUTCDATE()");
+                entity.HasKey(u => u.Id);
+                entity.HasIndex(u => u.Username).IsUnique();
             });
         }
     }

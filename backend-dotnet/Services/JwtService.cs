@@ -2,55 +2,51 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using Backend.Models;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
 
-namespace Backend.Services;
-
-public class JwtService
+namespace Backend.Services
 {
-    private readonly IConfiguration _cfg;
-    private readonly JwtSecurityTokenHandler _handler = new();
-    private readonly string _issuer;
-    private readonly string _audience;
-    private readonly int _expiresMinutes;
-
-    public JwtService(IConfiguration cfg, IOptionsMonitor<JwtOptions> opt)
+    public class JwtService
     {
-        _cfg = cfg;
-        _issuer = opt.CurrentValue.Issuer;
-        _audience = opt.CurrentValue.Audience;
-        _expiresMinutes = opt.CurrentValue.ExpiresMinutes;
-    }
+        private readonly IConfiguration _config;
 
-    public string GenerateAccessToken(User user)
-    {
-        var secret = _cfg["JWT_SECRET"] ?? "dev_super_secret_key_change_me";
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret));
-        var cred = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
-        var claims = new List<Claim>
+        public JwtService(IConfiguration config)
         {
-            new(ClaimTypes.NameIdentifier, user.Id.ToString()),
-            new(ClaimTypes.Name, user.Username),
-            new(ClaimTypes.Role, user.Role)
-        };
+            _config = config;
+        }
 
-        var token = new JwtSecurityToken(
-            issuer: _issuer,
-            audience: _audience,
-            claims: claims,
-            expires: DateTime.UtcNow.AddMinutes(_expiresMinutes),
-            signingCredentials: cred
-        );
+        public string GenerateToken(User user)
+        {
+            var jwtSection = _config.GetSection("JWT");
 
-        return _handler.WriteToken(token);
+            var key = jwtSection["Key"];
+            if (string.IsNullOrWhiteSpace(key))
+                throw new Exception("JWT:Key no configurado en appsettings.json");
+
+            var issuer = jwtSection["Issuer"];
+            var audience = jwtSection["Audience"];
+            var expiresMinutes = int.TryParse(jwtSection["ExpiresMinutes"], out var m) ? m : 30;
+
+            var securityKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key));
+            var creds = new SigningCredentials(securityKey, SecurityAlgorithms.HmacSha256);
+
+            var claims = new List<Claim>
+            {
+                new Claim(JwtRegisteredClaimNames.Sub, user.Username ?? string.Empty),
+                new Claim(ClaimTypes.Name, user.Username ?? string.Empty),
+                new Claim(ClaimTypes.Role, user.Role ?? "Operator")
+            };
+
+            var token = new JwtSecurityToken(
+                issuer: issuer,
+                audience: audience,
+                claims: claims,
+                expires: DateTime.UtcNow.AddMinutes(expiresMinutes),
+                signingCredentials: creds
+            );
+
+            return new JwtSecurityTokenHandler().WriteToken(token);
+        }
     }
-}
-
-public class JwtOptions
-{
-    public string Issuer { get; set; } = "BasketWeb";
-    public string Audience { get; set; } = "BasketWebClients";
-    public int ExpiresMinutes { get; set; } = 30;
 }

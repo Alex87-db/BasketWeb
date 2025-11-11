@@ -4,36 +4,46 @@ using System.Linq;
 using System.Threading.Tasks;
 using Backend.Data;
 using Backend.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Controllers
 {
-    // ========== DTOs usados por el frontend ==========
+    // ========== DTOs ==========
 
     public class CreateTeamDto
     {
         public string Name { get; set; } = string.Empty;
         public string? City { get; set; }
+        public string? LogoUrl { get; set; }
+    }
+
+    public class UpdateTeamDto
+    {
+        public string Name { get; set; } = string.Empty;
+        public string? City { get; set; }
+        public string? LogoUrl { get; set; }
     }
 
     public class GameCreateDto
     {
         public int HomeTeamId { get; set; }
         public int AwayTeamId { get; set; }
-        public int QuarterSeconds { get; set; } = 600; // 10:00 por cuarto
+        public int QuarterSeconds { get; set; } = 600; // duración por cuarto
     }
 
     public class ScoreDto
     {
         public string Team { get; set; } = string.Empty; // "home" | "away"
         public int Points { get; set; }                  // 1 | 2 | 3
+        public int? PlayerId { get; set; }               // opcional: jugador que anotó
     }
 
     public class FoulDto
     {
         public string Team { get; set; } = string.Empty; // "home" | "away"
-        public int? PlayerId { get; set; }
+        public int? PlayerId { get; set; }               // opcional: jugador que comete la falta
     }
 
     public class StateDto
@@ -43,7 +53,6 @@ namespace Backend.Controllers
         public bool? IsRunning { get; set; }
     }
 
-    // Para que el front pinte faltas resumidas
     public class FoulItemDto
     {
         public int Id { get; set; }
@@ -52,7 +61,6 @@ namespace Backend.Controllers
         public int? PlayerId { get; set; }
     }
 
-    // Respuesta compacta de juego para el marcador
     public class GameResponse
     {
         public int Id { get; set; }
@@ -69,6 +77,7 @@ namespace Backend.Controllers
 
     [ApiController]
     [Route("api/[controller]")]
+    [Authorize] // por defecto requiere autenticación (AuthController maneja login)
     public class ScoreboardController : ControllerBase
     {
         private readonly AppDbContext _db;
@@ -80,17 +89,32 @@ namespace Backend.Controllers
 
         // ==================== TEAMS ====================
 
+        // Público: lista de equipos con búsqueda opcional
         [HttpGet("teams")]
-        public async Task<ActionResult<IEnumerable<Team>>> GetTeams()
+        [AllowAnonymous]
+        public async Task<ActionResult<IEnumerable<Team>>> GetTeams([FromQuery] string? q)
         {
-            var teams = await _db.Teams
+            var query = _db.Teams.AsQueryable();
+
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                var term = q.Trim().ToLower();
+                query = query.Where(t =>
+                    t.Name.ToLower().Contains(term) ||
+                    (t.City != null && t.City.ToLower().Contains(term))
+                );
+            }
+
+            var teams = await query
                 .OrderBy(t => t.Name)
                 .ToListAsync();
 
             return Ok(teams);
         }
 
+        // Admin: crear equipo
         [HttpPost("teams")]
+        [Authorize(Policy = "Admin")]
         public async Task<ActionResult<Team>> CreateTeam([FromBody] CreateTeamDto dto)
         {
             if (string.IsNullOrWhiteSpace(dto.Name))
@@ -103,7 +127,8 @@ namespace Backend.Controllers
             var team = new Team
             {
                 Name = dto.Name.Trim(),
-                City = dto.City?.Trim()
+                City = dto.City?.Trim(),
+                LogoUrl = string.IsNullOrWhiteSpace(dto.LogoUrl) ? null : dto.LogoUrl!.Trim()
             };
 
             _db.Teams.Add(team);
@@ -112,9 +137,51 @@ namespace Backend.Controllers
             return Ok(team);
         }
 
+        // Admin: editar equipo
+        [HttpPut("teams/{id:int}")]
+        [Authorize(Policy = "Admin")]
+        public async Task<ActionResult<Team>> UpdateTeam(int id, [FromBody] UpdateTeamDto dto)
+        {
+            var team = await _db.Teams.FindAsync(id);
+            if (team == null) return NotFound();
+
+            if (string.IsNullOrWhiteSpace(dto.Name))
+                return BadRequest("El nombre del equipo es obligatorio.");
+
+            var dup = await _db.Teams.AnyAsync(t => t.Id != id && t.Name == dto.Name.Trim());
+            if (dup) return Conflict("Ya existe un equipo con ese nombre.");
+
+            team.Name = dto.Name.Trim();
+            team.City = dto.City?.Trim();
+            team.LogoUrl = string.IsNullOrWhiteSpace(dto.LogoUrl) ? null : dto.LogoUrl!.Trim();
+
+            await _db.SaveChangesAsync();
+            return Ok(team);
+        }
+
+        // Admin: eliminar equipo (si no está usado en juegos)
+        [HttpDelete("teams/{id:int}")]
+        [Authorize(Policy = "Admin")]
+        public async Task<ActionResult> DeleteTeam(int id)
+        {
+            var team = await _db.Teams.FindAsync(id);
+            if (team == null) return NotFound();
+
+            var used = await _db.Games.AnyAsync(g => g.HomeTeamId == id || g.AwayTeamId == id);
+            if (used)
+                return BadRequest("No puedes eliminar el equipo: está referenciado por partidos.");
+
+            _db.Teams.Remove(team);
+            await _db.SaveChangesAsync();
+
+            return Ok(new { ok = true });
+        }
+
         // ==================== GAMES (lista / detalle / crear) ====================
 
+        // Público: lista de juegos con resumen compacto (para listado / selector)
         [HttpGet("games")]
+        [AllowAnonymous]
         public async Task<ActionResult<IEnumerable<GameResponse>>> ListGames()
         {
             var games = await _db.Games
@@ -138,7 +205,9 @@ namespace Backend.Controllers
             return Ok(response);
         }
 
+        // Público: detalle de un juego
         [HttpGet("games/{id:int}")]
+        [AllowAnonymous]
         public async Task<ActionResult<GameResponse>> GetGame(int id)
         {
             var game = await _db.Games.FindAsync(id);
@@ -153,7 +222,9 @@ namespace Backend.Controllers
             return Ok(MapGameToResponse(game, evts));
         }
 
+        // Operador/Admin: crear juego
         [HttpPost("games")]
+        [Authorize(Policy = "Operator")]
         public async Task<ActionResult<GameResponse>> CreateGame([FromBody] GameCreateDto dto)
         {
             if (dto.HomeTeamId == dto.AwayTeamId)
@@ -179,7 +250,6 @@ namespace Backend.Controllers
             _db.Games.Add(game);
             await _db.SaveChangesAsync();
 
-            // Sin eventos todavía
             return CreatedAtAction(
                 nameof(GetGame),
                 new { id = game.Id },
@@ -190,16 +260,19 @@ namespace Backend.Controllers
         // ==================== SCORE ====================
 
         [HttpPost("games/{id:int}/score")]
+        [Authorize(Policy = "Operator")]
         public async Task<ActionResult<GameResponse>> Score(int id, [FromBody] ScoreDto dto)
         {
             var game = await _db.Games.FindAsync(id);
             if (game == null)
                 return NotFound();
+
             if (game.Finished)
                 return BadRequest("El juego está finalizado.");
 
             if (dto.Team != "home" && dto.Team != "away")
                 return BadRequest("Equipo inválido.");
+
             if (dto.Points is not (1 or 2 or 3))
                 return BadRequest("Puntos inválidos.");
 
@@ -224,8 +297,10 @@ namespace Backend.Controllers
                 Quarter = game.Quarter,
                 EventType = GameEventType.Score,
                 Team = dto.Team,
+                PlayerId = dto.PlayerId,           // 👈 guardamos quién anotó (si viene)
                 DeltaHome = deltaHome,
-                DeltaAway = deltaAway
+                DeltaAway = deltaAway,
+                Notes = null
             });
 
             await _db.SaveChangesAsync();
@@ -241,13 +316,16 @@ namespace Backend.Controllers
         // ==================== FOUL ====================
 
         [HttpPost("games/{id:int}/foul")]
+        [Authorize(Policy = "Operator")]
         public async Task<ActionResult<GameResponse>> Foul(int id, [FromBody] FoulDto dto)
         {
             var game = await _db.Games.FindAsync(id);
             if (game == null)
                 return NotFound();
+
             if (game.Finished)
                 return BadRequest("El juego está finalizado.");
+
             if (dto.Team != "home" && dto.Team != "away")
                 return BadRequest("Equipo inválido.");
 
@@ -260,7 +338,8 @@ namespace Backend.Controllers
                 Team = dto.Team,
                 PlayerId = dto.PlayerId,
                 DeltaHome = 0,
-                DeltaAway = 0
+                DeltaAway = 0,
+                Notes = null
             });
 
             await _db.SaveChangesAsync();
@@ -276,6 +355,7 @@ namespace Backend.Controllers
         // ==================== UNDO ====================
 
         [HttpPost("games/{id:int}/undo")]
+        [Authorize(Policy = "Operator")]
         public async Task<ActionResult<GameResponse>> Undo(int id)
         {
             var game = await _db.Games.FindAsync(id);
@@ -310,18 +390,20 @@ namespace Backend.Controllers
             return Ok(MapGameToResponse(game, evts));
         }
 
-        // ==================== STATE (cuarto, reloj, start/pause) ====================
+        // ==================== STATE (cuarto / reloj / start-pause) ====================
 
         [HttpPost("games/{id:int}/state")]
+        [Authorize(Policy = "Operator")]
         public async Task<ActionResult<GameResponse>> UpdateState(int id, [FromBody] StateDto dto)
         {
             var game = await _db.Games.FindAsync(id);
             if (game == null)
                 return NotFound();
+
             if (game.Finished)
                 return BadRequest("El juego está finalizado.");
 
-            // Cambiar cuarto
+            // cambio de cuarto
             if (dto.Quarter.HasValue && dto.Quarter.Value >= 1 && dto.Quarter.Value <= 4)
             {
                 game.Quarter = dto.Quarter.Value;
@@ -334,17 +416,18 @@ namespace Backend.Controllers
                     EventType = GameEventType.QuarterChanged,
                     Team = null,
                     DeltaHome = 0,
-                    DeltaAway = 0
+                    DeltaAway = 0,
+                    Notes = null
                 });
             }
 
-            // Actualizar reloj
+            // actualizar reloj
             if (dto.QuarterSeconds.HasValue && dto.QuarterSeconds.Value >= 0)
             {
                 game.QuarterSeconds = dto.QuarterSeconds.Value;
             }
 
-            // Start / Pause
+            // start / pause
             if (dto.IsRunning.HasValue)
             {
                 game.IsRunning = dto.IsRunning.Value;
@@ -359,7 +442,8 @@ namespace Backend.Controllers
                         : GameEventType.TimerPaused,
                     Team = null,
                     DeltaHome = 0,
-                    DeltaAway = 0
+                    DeltaAway = 0,
+                    Notes = null
                 });
             }
 
@@ -376,11 +460,13 @@ namespace Backend.Controllers
         // ==================== FINISH ====================
 
         [HttpPost("games/{id:int}/finish")]
+        [Authorize(Policy = "Operator")]
         public async Task<ActionResult<object>> Finish(int id)
         {
             var game = await _db.Games.FindAsync(id);
             if (game == null)
                 return NotFound();
+
             if (game.Finished)
                 return BadRequest("El juego ya estaba finalizado.");
 
@@ -394,7 +480,8 @@ namespace Backend.Controllers
                 EventType = GameEventType.GameFinished,
                 Team = null,
                 DeltaHome = 0,
-                DeltaAway = 0
+                DeltaAway = 0,
+                Notes = null
             });
 
             await _db.SaveChangesAsync();
@@ -415,6 +502,7 @@ namespace Backend.Controllers
         // ==================== EVENTS (Acta detallada) ====================
 
         [HttpGet("games/{id:int}/events")]
+        [AllowAnonymous]
         public async Task<ActionResult<IEnumerable<GameEvent>>> GetEvents(int id)
         {
             var exists = await _db.Games.AnyAsync(g => g.Id == id);
@@ -427,37 +515,6 @@ namespace Backend.Controllers
                 .ToListAsync();
 
             return Ok(evts);
-        }
-
-        // ==================== SEED ====================
-
-        [HttpPost("seed")]
-        public async Task<ActionResult> Seed()
-        {
-            if (!await _db.Teams.AnyAsync())
-            {
-                _db.Teams.AddRange(
-                    new Team { Name = "Tigres", City = "Norte" },
-                    new Team { Name = "Águilas", City = "Sur" },
-                    new Team { Name = "Lobos", City = "Centro" },
-                    new Team { Name = "UMG", City = "Campus" }
-                );
-            }
-
-            if (!await _db.Users.AnyAsync())
-            {
-                // Usuario demo simple (si ya tienes auth real, ajusta o quita esto)
-                _db.Users.Add(new User
-                {
-                    Username = "admin",
-                    PasswordHash = "admin", // en real debería estar hasheado
-                    Role = "Admin"
-                });
-            }
-
-            await _db.SaveChangesAsync();
-
-            return Ok(new { ok = true });
         }
 
         // ==================== Helper ====================

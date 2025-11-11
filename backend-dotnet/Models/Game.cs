@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace Backend.Models
 {
     public class Game
@@ -7,18 +9,18 @@ namespace Backend.Models
         public int HomeTeamId { get; set; }
         public int AwayTeamId { get; set; }
 
-        public int Quarter { get; set; } = 1;          // 1..4
-        public int QuarterSeconds { get; set; } = 600; // 10:00 por defecto
+        public int HomeScore { get; set; }
+        public int AwayScore { get; set; }
 
-        public bool IsRunning { get; set; } = false;
+        public int Quarter { get; set; }
+        public int QuarterSeconds { get; set; }
 
-        public int HomeScore { get; set; } = 0;
-        public int AwayScore { get; set; } = 0;
+        public bool IsRunning { get; set; }
+        public bool Finished { get; set; }
 
-        public bool Finished { get; set; } = false;
+        public Team? HomeTeam { get; set; }
+        public Team? AwayTeam { get; set; }
 
-        // Navegación: EF usa estas para relacionar con otras tablas
-        public List<Foul> Fouls { get; set; } = new();
-        public List<GameEvent> Events { get; set; } = new();
+        public ICollection<GameEvent> Events { get; set; } = new List<GameEvent>();
     }
 }

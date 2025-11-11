@@ -1,80 +1,64 @@
 using Backend.Data;
 using Backend.Models;
 using Backend.Services;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
-namespace Backend.Controllers;
-
-[ApiController]
-[Route("api/[controller]")]
-public class AuthController : ControllerBase
+namespace Backend.Controllers
 {
-    private readonly AppDbContext _db;
-    private readonly JwtService _jwt;
-
-    // En memoria para refresh demo (en prod usa tabla/redis)
-    private static readonly Dictionary<string, string> RefreshStore = new(); // refreshToken -> username
-
-    public AuthController(AppDbContext db, JwtService jwt)
+    [ApiController]
+    [Route("api/[controller]")]
+    public class AuthController : ControllerBase
     {
-        _db = db; _jwt = jwt;
-    }
+        private readonly AppDbContext _db;
+        private readonly IPasswordHasher<User> _hasher;
+        private readonly JwtService _jwt;
 
-    [HttpPost("register")]
-    [Authorize(Roles = "operator")] // solo un operador existente puede crear usuarios nuevos
-    public async Task<IActionResult> Register([FromBody] RegisterDto dto)
-    {
-        if (await _db.Users.AnyAsync(u => u.Username == dto.Username))
-            return BadRequest(new { error = "Usuario ya existe" });
+        public AuthController(AppDbContext db, IPasswordHasher<User> hasher, JwtService jwt)
+        {
+            _db = db;
+            _hasher = hasher;
+            _jwt = jwt;
+        }
 
-        var hash = BCrypt.Net.BCrypt.HashPassword(dto.Password);
-        var user = new User { Username = dto.Username, PasswordHash = hash, Role = dto.Role };
-        _db.Users.Add(user);
-        await _db.SaveChangesAsync();
-        return Ok(new { ok = true, user = new { user.Id, user.Username, user.Role } });
-    }
+        public class LoginRequest
+        {
+            public string Username { get; set; } = string.Empty;
+            public string Password { get; set; } = string.Empty;
+        }
 
-    [HttpPost("login")]
-    [AllowAnonymous]
-    public async Task<IActionResult> Login([FromBody] LoginDto dto)
-    {
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Username == dto.Username);
-        if (user is null || !BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash))
-            return Unauthorized(new { error = "Credenciales inválidas" });
+        public class LoginResponse
+        {
+            public string Token { get; set; } = string.Empty;
+            public string Username { get; set; } = string.Empty;
+            public string Role { get; set; } = string.Empty;
+        }
 
-        var access = _jwt.GenerateAccessToken(user);
-        var refresh = Guid.NewGuid().ToString("N");
-        RefreshStore[refresh] = user.Username;
+        [HttpPost("login")]
+        public async Task<ActionResult<LoginResponse>> Login([FromBody] LoginRequest request)
+        {
+            if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.Password))
+                return BadRequest("Usuario y contraseña son obligatorios.");
 
-        return Ok(new TokenResponse { AccessToken = access, RefreshToken = refresh, Username = user.Username, Role = user.Role });
-    }
+            var user = await _db.Users
+                .FirstOrDefaultAsync(u => u.Username == request.Username && u.IsActive);
 
-    [HttpPost("refresh")]
-    [AllowAnonymous]
-    public async Task<IActionResult> Refresh([FromBody] dynamic body)
-    {
-        string refresh = (string)body.refreshToken;
-        if (!RefreshStore.TryGetValue(refresh, out var username))
-            return Unauthorized(new { error = "Refresh inválido" });
+            if (user == null)
+                return Unauthorized("Usuario o contraseña inválidos.");
 
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Username == username);
-        if (user is null) return Unauthorized(new { error = "Usuario no encontrado" });
+            var result = _hasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
+            if (result == PasswordVerificationResult.Failed)
+                return Unauthorized("Usuario o contraseña inválidos.");
 
-        var access = _jwt.GenerateAccessToken(user);
-        var newRefresh = Guid.NewGuid().ToString("N");
-        RefreshStore.Remove(refresh);
-        RefreshStore[newRefresh] = user.Username;
+            var token = _jwt.GenerateToken(user);
 
-        return Ok(new TokenResponse { AccessToken = access, RefreshToken = newRefresh, Username = user.Username, Role = user.Role });
-    }
-
-    [HttpPost("logout")]
-    public IActionResult Logout([FromBody] dynamic body)
-    {
-        string refresh = (string)body.refreshToken;
-        if (RefreshStore.ContainsKey(refresh)) RefreshStore.Remove(refresh);
-        return Ok(new { ok = true });
+            return Ok(new LoginResponse
+            {
+                Token = token,
+                Username = user.Username,
+                Role = user.Role
+            });
+        }
     }
 }
